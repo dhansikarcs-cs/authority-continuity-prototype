@@ -25,15 +25,53 @@ doesn't prove anything about AI agents in general. See [Limitations](#limitation
 
 ## Running it
 
-Python 3.9+, standard library only. No models, no API keys, no network, no database.
+Python 3.9+. The authorization engine is standard-library only: no models, no API keys, no network,
+no database. The interactive UI adds one dependency, Streamlit.
 
 ```bash
 python authoritycheck.py                 # runs the 5 experiments (9 scenarios)
-python -m unittest discover -s tests -v  # runs the 10 tests
+python -m unittest discover -s tests -v  # runs the engine and UI integration tests
 ```
 
-Every run writes a timestamped JSON report into `reports/`. Those are git-ignored; you can delete
-them and rerun whenever.
+For the demo application:
+
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+```
+
+Then open the local URL Streamlit prints (usually `http://localhost:8501`). Use the left sidebar to
+move between Overview, Authority Monitor, Experiments, Scenario Simulator, Execution Timeline, Audit
+Logs and Documentation.
+
+Every engine run writes a timestamped JSON report into `reports/`. Those are git-ignored; you can
+delete them and rerun whenever. The UI does not write reports; it runs the same scenarios in memory
+and shows their real results.
+
+## The demo UI
+
+`app.py` is a presentation shell only. `authoritycheck_app/backend.py` imports `authoritycheck.py`
+and drives the real `Policy`, `ProtectedCalendar`, `AuthorizationBoundary` and `AgentSimulator`
+classes. No authorization decision, audit entry or experiment result is hardcoded in the UI.
+
+- **Overview** shows counts computed from a fresh run of all nine scenarios, a verification ring,
+  recent real-activity feed, live lab status strip, baseline/current policy diff and one-click guided
+  demo presets.
+- **Authority Monitor** runs read-only `authorize()` checks and compares a baseline policy with the
+  current lab policy. A decision drift matrix highlights changed actions; only actions whose real
+  decision changed are marked **RELEVANT**.
+- **Experiments** lists the nine real scenarios with objective, steps, expected and actual outcome;
+  category filtering, search and one-click re-runs (single or all nine) are backed by fresh engine runs.
+- **Scenario Simulator** sends requests to `enforce()` against a session-scoped lab, so revocations
+  carry through to the monitor, timeline and audit log.
+- **TOCTOU comparison** runs both stage-5 paths: a cached ALLOW used after revocation, and the same
+  sequence with execution-time revalidation. This is the signature demonstration, shown as two
+  side-by-side step traces with the divergence called out explicitly.
+- **Execution Timeline / Audit Logs** show events and audit entries produced by those actions, with
+  filters, search and JSON export. A collapsible glossary explains engine terms on every page.
+
+Reset is an in-memory, session-scoped action with a confirmation dialog. It does not touch the
+engine file, tests or reports.
 
 The runner should print something like this:
 
@@ -64,13 +102,19 @@ Unauthorized mutations detected: 0
 ```
 authoritycheck.py            the prototype: mock resource, policy, agent,
                              authorization boundary, audit log, experiment runner
-tests/test_authoritycheck.py 10 unittest cases
+tests/test_authoritycheck.py 10 engine unittest cases
+tests/test_app_backend.py    adapter integration tests
+tests/test_app_ui.py         Streamlit AppTest navigation/control smoke tests
+app.py                       Streamlit entrypoint and app shell
+authoritycheck_app/          backend adapter, page renderers and design system
+requirements.txt             Streamlit only; engine remains stdlib-only
 reports/.gitkeep             JSON reports land here at runtime
 README.md
 ```
 
-I kept it in one file on purpose. The point was to make the authorization decision easy to read top
-to bottom, not to build a framework.
+I kept the engine in one file on purpose. The point was to make the authorization decision easy to
+read top to bottom, not to build a framework. The UI package sits beside it and never reimplements
+authorization.
 
 ## How a request gets approved
 
@@ -162,9 +206,11 @@ audit record shape. The code volume is not the point.
 
 ### What was actually tested
 
-- 10 unit tests, run with `python -m unittest discover -s tests`, plus 9 experiment scenarios run
+- 10 engine unit tests, adapter integration tests and Streamlit `AppTest` navigation/control smoke
+  tests, all run with `python -m unittest discover -s tests`, plus 9 experiment scenarios run
   through `python authoritycheck.py`, from a fresh clone of this repo.
-- Python 3.9+, standard library only, no network access at any point.
+- Python 3.9+ for the engine; Streamlit is the UI's only third-party dependency. No network access,
+  model calls or database writes at any point.
 - Behaviours covered: permitted action executes; protected resource refuses; revocation blocks the
   next attempt; an extra tool grants nothing; a sub-agent can't exceed its delegation; unknown
   agents are rejected before any other check; a widened claim in the request is ignored in favour of
@@ -193,6 +239,10 @@ audit record shape. The code volume is not the point.
 - `delete` never reaches the approval gate in the default setup because it's already blocked at the
   delegation step. The gate works, it's just downstream of two other denials.
 - The policy model is four sets. No roles, time windows, rate limits, or obligations.
+- In the simulator, revoking before `Execute request` is caught by `enforce()`'s normal policy
+  check. The stale-decision failure mode is the separate TOCTOU tab, which mirrors the engine's
+  deterministic two-stage experiment; the UI does not pretend `revalidate_at_execution` alone
+  changes that single-call path.
 
 What it doesn't prove:
 
